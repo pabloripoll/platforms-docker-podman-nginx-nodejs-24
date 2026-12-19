@@ -1,27 +1,19 @@
 # This Makefile requires GNU Make.
 MAKEFLAGS += --silent
 
-# Settings
-ifeq ($(strip $(OS)),Windows_NT) # is Windows_NT on XP, 2000, 7, Vista, 10...
-    DETECTED_OS := Windows
-	C_BLU=''
-	C_GRN=''
-	C_RED=''
-	C_YEL=''
-	C_END=''
-else
-    DETECTED_OS := $(shell uname) # same as "uname -s"
-	C_BLU='\033[0;34m'
-	C_GRN='\033[0;32m'
-	C_RED='\033[0;31m'
-	C_YEL='\033[0;33m'
-	C_END='\033[0m'
-endif
+# Linux / macOS / WSL2 codes for rendering colors
+C_BLU := '\033[0;34m'
+C_GRN := '\033[0;32m'
+C_RED := '\033[0;31m'
+C_YEL := '\033[0;33m'
+C_END := '\033[0m'
 
+# Environment constants
 include .env
 
-ROOT_DIR=$(patsubst %/,%,$(dir $(realpath $(firstword $(MAKEFILE_LIST)))))
-DIR_BASENAME=$(shell basename $(ROOT_DIR))
+# Helpers
+DIR_ROOT=$(patsubst %/,%,$(dir $(realpath $(firstword $(MAKEFILE_LIST)))))
+DIR_BASENAME=$(shell basename $(DIR_ROOT))
 
 # -------------------------------------------------------------------------------------------------
 #  Help
@@ -29,80 +21,107 @@ DIR_BASENAME=$(shell basename $(ROOT_DIR))
 .PHONY: help
 
 help: ## shows this Makefile help message
-	echo "Usage: $$ make "${C_GRN}"[target]"${C_END}
-	echo ${C_GRN}"Targets:"${C_END}
-	awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "$$ make \033[0;33m%-30s\033[0m %s\n", $$1, $$2}' ${MAKEFILE_LIST} | column -t -c 2 -s ':#'
+	@echo "Usage: $$ make "${C_GRN}"[target]"${C_END}
+	@echo ${C_GRN}"Targets:"${C_END}
+	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "$$ make \033[0;33m%-30s\033[0m %s\n", $$1, $$2}' ${MAKEFILE_LIST} | column -t -c 2 -s ':#'
 
 # -------------------------------------------------------------------------------------------------
 #  System
 # -------------------------------------------------------------------------------------------------
-.PHONY: local-hostname local-ownership local-ownership-set
+.PHONY: local-info local-ownership local-ownership-set
 
-local-hostname: ## shows local machine ip and container ports set
-	echo "Container Address:"
-	echo ${C_BLU}"LOCAL IP: "${C_END}"$(word 1,$(shell hostname -I))"
-	echo ${C_BLU}"WEBAPP: "${C_END}"$(word 1,$(shell hostname -I)):"$(WEBAPP_PORT)
+local_ip ?= $(word 1,$(shell hostname -I))
+local-info: ## shows local machine ip and container ports set
+	@echo ${C_BLU}"Local Hostname:"${C_END} ${C_YEL}"$(local_ip)"${C_END}
 
 user ?= ${USER}
 group ?= root
 local-ownership: ## shows local ownership
-	echo $(user):$(group)
+	@echo $(user):$(group)
 
 local-ownership-set: ## sets recursively local root directory ownership
-	$(SUDO) chown -R ${user}:${group} $(ROOT_DIR)/
+	$(SUDO) chown -R ${user}:${group} $(DIR_ROOT)/
 
 # -------------------------------------------------------------------------------------------------
-#  Application
+#  Networking
 # -------------------------------------------------------------------------------------------------
-.PHONY: webapp-hostcheck webapp-info webapp-set webapp-create webapp-network webapp-ssh webapp-start webapp-stop webapp-destroy
+.PHONY: networks-list network-create network-info network-destroy
 
-webapp-hostcheck: ## shows this project ports availability on local machine for container
-	cd platforms/$(WEBAPP_PLTF) && $(MAKE) port-check
+networks-list: ## lists all local networks
+	$(ENGINE) network ls
 
-webapp-info: ## shows the docker related information
-	cd platforms/$(WEBAPP_PLTF) && $(MAKE) info
+network-create: ## creates a network
+	$(ENGINE) network create --driver bridge $(SERVICE_LEAD)-$(SERVICE_CNET)
 
-webapp-set: ## sets the enviroment file to build the container
-	cd platforms/$(WEBAPP_PLTF) && $(MAKE) env-set
+network-info: ## shows network information
+	$(ENGINE) network inspect $(SERVICE_LEAD)-$(SERVICE_CNET) --format '{{json .Containers}}'
 
-webapp-build: ## builds and ensures changes in the Dockerfile, build steps, or copied-in files are applied
-	cd platforms/$(WEBAPP_PLTF) && $(MAKE) build
+network-destroy: ## destroys network
+	$(ENGINE) network rm $(SERVICE_LEAD)-$(SERVICE_CNET)
 
-webapp-create: ## starts up or creates the container for running in detached mode
-	cd platforms/$(WEBAPP_PLTF) && $(MAKE) up
+# -------------------------------------------------------------------------------------------------
+#  Frontend Application Service
+# -------------------------------------------------------------------------------------------------
+.PHONY: web-hostcheck web-info web-set web-create web-network web-ssh web-start web-stop web-destroy
 
-webapp-network: ## starts up into an existing custom network for container-to-container communication, runnning in detached mode
-	cd platforms/$(WEBAPP_PLTF) && $(MAKE) clear network
+web-hostcheck: ## shows this project ports availability on local machine for the container
+	cd ./platforms/$(WEBAPP_PLTF) && $(MAKE) hostcheck
 
-webapp-host-gateway: ## starts up for container-to-host communication, runnning in detached mode
-	$(MAKE) webapp-stop
-	cd platforms/$(WEBAPP_PLTF) && $(MAKE) clear host-gateway
+web-info: ## shows the container relevant information
+	cd ./platforms/$(WEBAPP_PLTF) && $(MAKE) info
 
-webapp-ssh: ## enters the container shell
-	cd platforms/$(WEBAPP_PLTF) && $(MAKE) ssh
+web-set: ## sets the enviroment file to build the container
+	cd ./platforms/$(WEBAPP_PLTF) && $(MAKE) env-set
 
-webapp-start: ## starts the container running
-	cd platforms/$(WEBAPP_PLTF) && $(MAKE) start
+web-build: ## builds and ensures changes in the file, build steps, or copied-in files are applied
+	cd ./platforms/$(WEBAPP_PLTF) && $(MAKE) build
 
-webapp-stop: ## stops the container but its assets will not be destroyed
-	cd platforms/$(WEBAPP_PLTF) && $(MAKE) stop
+web-create: ## starts up or creates the container for running in detached mode
+	cd ./platforms/$(WEBAPP_PLTF) && $(MAKE) up
 
-webapp-restart: ## restarts the running container
-	cd platforms/$(WEBAPP_PLTF) && $(MAKE) restart
+web-network: ## starts up into an existing custom network for container-to-container communication, runnning in detached mode
+	cd ./platforms/$(WEBAPP_PLTF) && $(MAKE) clear network
 
-webapp-destroy: ## destroys completly the container
-	echo ${C_RED}"Attention!"${C_END};
-	echo ${C_YEL}"You're about to remove the "${C_BLU}"$(WEBAPP_PLTF)"${C_END}" container and delete its image resource."${C_END};
+web-host-gateway: ## starts up for container-to-host communication, runnning in detached mode
+	$(MAKE) web-stop
+	cd ./platforms/$(WEBAPP_PLTF) && $(MAKE) clear host-gateway
+
+web-ssh: ## enters the container shell
+	cd ./platforms/$(WEBAPP_PLTF) && $(MAKE) ssh
+
+web-start: ## starts the container running
+	cd ./platforms/$(WEBAPP_PLTF) && $(MAKE) start
+
+web-stop: ## stops the container but its assets will not be destroyed
+	cd ./platforms/$(WEBAPP_PLTF) && $(MAKE) stop
+
+web-restart: ## restarts the running container
+	cd ./platforms/$(WEBAPP_PLTF) && $(MAKE) restart
+
+web-down: ## stops and removes the container, network and volume established
+	@echo ${C_RED}"Attention!"${C_END};
+	@echo ${C_YEL}"You're about to stop and remove the "${C_BLU}"$(WEBAPP_PLTF)"${C_END}" container with its network and volume."${C_END};
 	@echo -n ${C_RED}"Are you sure to proceed? "${C_END}"[y/n]: " && read response && if [ $${response:-'n'} != 'y' ]; then \
-        echo ${C_GRN}"K.O.! container has been stopped but not destroyed."${C_END}; \
+        echo ${C_GRN}"O.K.! $(WEBAPP_CAAS) container continues with its latest status."${C_END}; \
     else \
-		cd platforms/$(WEBAPP_PLTF) && $(MAKE) stop clear destroy; \
-		echo -n ${C_GRN}"Do you want to clear DOCKER cache? "${C_END}"[y/n]: " && read response && if [ $${response:-'n'} != 'y' ]; then \
+		cd ./platforms/$(WEBAPP_PLTF) && $(MAKE) clear; \
+		echo ${C_GRN}"O.K.! $(WEBAPP_CAAS) container has been down and cleared."${C_END}; \
+	fi
+
+web-destroy: ## destroys completely the container with its data
+	@echo ${C_RED}"Attention!"${C_END};
+	@echo ${C_YEL}"You're about to remove the "${C_BLU}"$(WEBAPP_PLTF)"${C_END}" container and delete its image resource."${C_END};
+	@echo -n ${C_RED}"Are you sure to proceed? "${C_END}"[y/n]: " && read response && if [ $${response:-'n'} != 'y' ]; then \
+        @echo ${C_GRN}"O.K.! $(WEBAPP_CAAS) container continues with its latest status."${C_END}; \
+    else \
+		cd ./platforms/$(WEBAPP_PLTF) && $(MAKE) clear destroy; \
+		echo ${C_GRN}"O.K.! $(WEBAPP_CAAS) container has been down and cleared."${C_END}; \
+		echo -n ${C_YEL}"Do you want to clear $(ENGINE) cache? "${C_END}"[y/n]: " && read response && if [ $${response:-'n'} != 'y' ]; then \
 			echo ${C_YEL}"The following command is delegated to be executed by user:"${C_END}; \
-			echo "$$ $(DOCKER) system prune"; \
+			echo "$$ $(ENGINE_COMMAND) system prune"; \
 		else \
-			$(DOCKER) system prune; \
-			echo ${C_GRN}"O.K.! DOCKER cache has been cleared up."${C_END}; \
+			$(ENGINE_COMMAND) system prune -f; \
+			echo ${C_GRN}"O.K.! $(ENGINE) cache has been cleared up."${C_END}; \
 		fi \
 	fi
 
@@ -111,17 +130,20 @@ webapp-destroy: ## destroys completly the container
 # -------------------------------------------------------------------------------------------------
 .PHONY: repo-flush repo-commit
 
-repo-flush: ## echoes clearing commands for git repository cache on local IDE and sub-repository tracking remove
-	echo ${C_YEL}"Clear repository for untracked files:"${C_END}
-	echo ${C_YEL}"$$"${C_END}" git rm -rf --cached .; git add .; git commit -m \"maint: cache cleared for untracked files\""
-	echo ""
-	echo ${C_YEL}"Platform repository against REST API repository:"${C_END}
-	echo ${C_YEL}"$$"${C_END}" git rm -r --cached -- \"application/*\" \":(exclude)application/.gitkeep\""
+bounded_directory := $(strip $(WEBAPP_BIND))
+display_directory := $(subst ../../../,,$(bounded_directory))
+repo-detach: ## echoes detaching command for sub-repository directory to be not tracked by git
+	@echo ${C_YEL}"Detach sub-repository directory content from platforms repository command example:"${C_END}
+	@echo ${C_YEL}"$$"${C_END}" git rm -r --cached -- \"$(display_directory)/*\" \":(exclude)$(display_directory)/.gitkeep\""
 
-repo-commit: ## echoes common git commands
-	echo ${C_YEL}"Common commiting commands:"${C_END}
-	echo ${C_YEL}"$$"${C_END}" git add . && git commit -m \"feat: ... \""
-	echo ""
-	echo ${C_YEL}"For fixing pushed commit comment:"${C_END}
-	echo ${C_YEL}"$$"${C_END}" git commit --amend"
-	echo ${C_YEL}"$$"${C_END}" git push --force origin [branch]"
+repo-flush: ## echoes clearing commands for git repository cache on local IDE
+	@echo ${C_YEL}"Clear repository cache from untracked files:"${C_END}
+	@echo ${C_YEL}"$$"${C_END}" git rm -rf --cached .; git add .; git commit -m \"maint: cache cleared for untracked files\""
+
+repo-commits: ## echoes common git commands
+	@echo ${C_YEL}"For comment fixing over already pushed commit:"${C_END}
+	@echo ${C_YEL}"$$"${C_END}" git commit --amend"
+	@echo ${C_YEL}"$$"${C_END}" git push --force origin [branch]"
+	@echo ""
+	@echo ${C_YEL}"Common commands for creating commits:"${C_END}
+	@echo ${C_YEL}"$$"${C_END}" git add . && git commit -m \"feat: ... \""
